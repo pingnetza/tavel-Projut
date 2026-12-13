@@ -36,6 +36,7 @@ type Place = {
   name: string | null;
   location: string | null;
   category: string | null;
+  date_time: string | null; // คอลัมน์เวลาเปิด-ปิดจาก Supabase
   explain: string | null; // คอลัมน์คำอธิบายสถานที่จาก Supabase
   image: string | null;
   average_rating: number | null;
@@ -58,6 +59,80 @@ type Review = {
 type ReviewStat = {
   average: number;
   count: number;
+};
+
+// แปลงข้อความเวลาเปิด-ปิดจากฐานข้อมูล (เช่น "Mon-Fri: 8AM - 6PM, Sat-Sun: Closed") เป็นภาษาไทย
+const DAY_MAP_THAI: Record<string, string> = {
+  Mon: "จันทร์",
+  Tue: "อังคาร",
+  Wed: "พุธ",
+  Thu: "พฤหัสบดี",
+  Fri: "ศุกร์",
+  Sat: "เสาร์",
+  Sun: "อาทิตย์",
+};
+
+const convertAmPmToThai = (timeStr: string): string => {
+  const match = timeStr.trim().match(/^(\d{1,2})(?::(\d{2}))?(AM|PM)$/i);
+  if (!match) return timeStr.trim();
+
+  let hour = parseInt(match[1], 10);
+  const minute = match[2] ? parseInt(match[2], 10) : 0;
+  const period = match[3].toUpperCase();
+
+  if (period === "AM") {
+    if (hour === 12) hour = 0;
+  } else {
+    if (hour !== 12) hour += 12;
+  }
+
+  return `${hour.toString().padStart(2, "0")}:${minute.toString().padStart(2, "0")} น.`;
+};
+
+const formatDateTimeThai = (rawDateTime: string | null): string => {
+  if (!rawDateTime || !rawDateTime.trim()) {
+    return "ไม่ระบุเวลาเปิด-ปิด";
+  }
+
+  // กรณีไม่ได้เก็บในรูปแบบ "Day: Time" ให้แสดงข้อความเดิม
+  if (!rawDateTime.includes(":")) {
+    return rawDateTime.trim();
+  }
+
+  return rawDateTime
+    .split(",")
+    .map((part) => {
+      const colonIndex = part.indexOf(":");
+      if (colonIndex === -1) return part.trim();
+
+      const dayPart = part.slice(0, colonIndex).trim();
+      const timePart = part.slice(colonIndex + 1).trim();
+
+      // แปลงชื่อวัน (เช่น "Mon-Fri" -> "วันจันทร์-ศุกร์" หรือ "Mon" -> "วันจันทร์")
+      let thaiDay = dayPart;
+      if (dayPart.includes("-")) {
+        const [startDay, endDay] = dayPart.split("-").map((d) => d.trim());
+        const startThai = DAY_MAP_THAI[startDay];
+        const endThai = DAY_MAP_THAI[endDay];
+        if (startThai && endThai) {
+          thaiDay = `วัน${startThai}-${endThai}`;
+        }
+      } else if (DAY_MAP_THAI[dayPart]) {
+        thaiDay = `วัน${DAY_MAP_THAI[dayPart]}`;
+      }
+
+      // แปลงเวลา (เช่น "8AM - 6PM" -> "08:00 น. - 18:00 น." หรือ "Closed" -> "ปิดทำการ")
+      let thaiTime = timePart;
+      if (timePart.toLowerCase() === "closed") {
+        thaiTime = "ปิดทำการ";
+      } else if (timePart.includes("-")) {
+        const [openStr, closeStr] = timePart.split("-").map((t) => t.trim());
+        thaiTime = `${convertAmPmToThai(openStr)} - ${convertAmPmToThai(closeStr)}`;
+      }
+
+      return `${thaiDay}: ${thaiTime}`;
+    })
+    .join(", ");
 };
 
 export default function PlacesScreen() {
@@ -627,6 +702,10 @@ export default function PlacesScreen() {
                   หมวดหมู่: {item.category ?? "ไม่ระบุ"}
                 </Text>
 
+                <Text style={styles.dateTime}>
+                  🕒 เวลาเปิด-ปิด: {formatDateTimeThai(item.date_time)}
+                </Text>
+
                 {/* หัวข้อ คำอธิบาย จากคอลัมน์ explain ใน Supabase */}
                 <View style={styles.explainBox}>
                   <Text style={styles.explainTitle}>คำอธิบาย</Text>
@@ -1061,7 +1140,14 @@ const styles = StyleSheet.create({
   category: {
     fontSize: 14,
     color: "#666",
+    marginBottom: 5,
+  },
+
+  dateTime: {
+    fontSize: 14,
+    color: "#4B5563",
     marginBottom: 8,
+    lineHeight: 20,
   },
 
   // กล่องแสดงหัวข้อ คำอธิบาย
