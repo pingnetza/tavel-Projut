@@ -424,7 +424,7 @@ export default function AddPlaceScreen() {
   };
 
   // =========================
-  // 2. ค้นหาพิกัดจากชื่อสถานที่ที่ผู้ใช้กรอก
+  // 2. ค้นหาพิกัดจากชื่อสถานที่และที่ตั้ง/จังหวัดที่ผู้ใช้กรอก
   // =========================
 
   const searchCoordinatesByQuery = async (query: string) => {
@@ -458,10 +458,13 @@ export default function AddPlaceScreen() {
   const getLocationFromPlaceName = async () => {
     setLocationModalVisible(false);
 
-    if (!name.trim()) {
+    const trimmedName = name.trim();
+    const trimmedLocation = location.trim();
+
+    if (!trimmedName && !trimmedLocation) {
       Alert.alert(
         "แจ้งเตือน",
-        "กรุณากรอก 'ชื่อสถานที่' ด้านบนก่อนใช้ตัวเลือกนี้",
+        "กรุณากรอก 'ชื่อสถานที่' หรือ 'ที่ตั้ง / จังหวัด' ด้านบนก่อนใช้ตัวเลือกนี้",
       );
       return;
     }
@@ -469,30 +472,48 @@ export default function AddPlaceScreen() {
     try {
       setLocationLoading(true);
 
-      const fullQuery = `${name.trim()} ${location.trim()}`.trim();
-      let found = await searchCoordinatesByQuery(fullQuery);
+      let found: { lat: number; lon: number } | null = null;
+      let usedQuery = "";
 
-      if (!found && location.trim()) {
-        found = await searchCoordinatesByQuery(name.trim());
+      // 1. ค้นหาจาก ชื่อสถานที่ + ที่ตั้ง/จังหวัด ควบคู่กันก่อน (แม่นยำที่สุด)
+      if (trimmedName && trimmedLocation) {
+        const combinedQuery = `${trimmedName} ${trimmedLocation}`;
+        found = await searchCoordinatesByQuery(combinedQuery);
+        if (found) usedQuery = `"${trimmedName}" (${trimmedLocation})`;
+      }
+
+      // 2. หากไม่พบ ให้ค้นหาจากชื่อสถานที่อย่างเดียว
+      if (!found && trimmedName) {
+        found = await searchCoordinatesByQuery(trimmedName);
+        if (found) usedQuery = `"${trimmedName}"`;
+      }
+
+      // 3. หากยังไม่พบ (หรือกรอกมาเฉพาะที่ตั้ง/จังหวัด) ให้ค้นหาจากที่ตั้ง/จังหวัด
+      if (!found && trimmedLocation) {
+        found = await searchCoordinatesByQuery(trimmedLocation);
+        if (found) usedQuery = `ที่ตั้ง "${trimmedLocation}"`;
       }
 
       if (!found || isNaN(found.lat) || isNaN(found.lon)) {
+        const searchLabel = [trimmedName, trimmedLocation]
+          .filter(Boolean)
+          .join(" ");
         Alert.alert(
           "ไม่พบพิกัดสถานที่",
-          `ไม่พบตำแหน่งของ "${name.trim()}" กรุณาลองพิมพ์ชื่อสถานที่ที่เป็นทางการมากขึ้น`,
+          `ไม่พบตำแหน่งของ "${searchLabel}" กรุณาลองพิมพ์ชื่อสถานที่หรือที่ตั้ง/จังหวัดให้ชัดเจนขึ้น`,
         );
         return;
       }
 
       setLatitude(found.lat);
       setLongitude(found.lon);
-      setLocationSource(`ค้นหาจากชื่อสถานที่ "${name.trim()}"`);
+      setLocationSource(`ค้นหาจาก${usedQuery}`);
 
-      Alert.alert("สำเร็จ", `พบพิกัดของ "${name.trim()}" เรียบร้อยแล้ว`);
+      Alert.alert("สำเร็จ", `พบพิกัดของ ${usedQuery} เรียบร้อยแล้ว`);
     } catch (error: any) {
       Alert.alert(
         "เกิดข้อผิดพลาด",
-        error.message || "ไม่สามารถค้นหาพิกัดจากชื่อสถานที่ได้",
+        error.message || "ไม่สามารถค้นหาพิกัดจากชื่อสถานที่และที่ตั้งได้",
       );
     } finally {
       setLocationLoading(false);
@@ -1132,12 +1153,12 @@ export default function AddPlaceScreen() {
                 onPress={getLocationFromPlaceName}
               >
                 <Text style={styles.locationChoiceTitle}>
-                  🔍 ใช้ตำแหน่งตามชื่อสถานที่ที่กรอก
+                  🔍 ใช้ตำแหน่งตามชื่อสถานที่และที่ตั้ง/จังหวัด
                 </Text>
                 <Text style={styles.locationChoiceDesc}>
-                  {name.trim()
-                    ? `ค้นหาพิกัดของ "${name.trim()}"`
-                    : "กรุณากรอกชื่อสถานที่ด้านบนก่อนเลือก"}
+                  {name.trim() || location.trim()
+                    ? `ค้นหาพิกัดของ "${[name.trim(), location.trim()].filter(Boolean).join(" ")}"`
+                    : "กรุณากรอกชื่อสถานที่หรือที่ตั้ง/จังหวัดด้านบนก่อนเลือก"}
                 </Text>
               </TouchableOpacity>
 
