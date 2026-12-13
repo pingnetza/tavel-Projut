@@ -1,0 +1,52 @@
+{
+  "expo": {
+    "name": "Travel App",
+    "slug": "mobile-app-travel",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/logoapp.png",
+    "scheme": "mobileapptravel",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "icon": "./assets/expo.icon"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#1D3853",
+        "foregroundImage": "./assets/images/logoapp.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.pingnetzasteam.mobileapptravel"
+    },
+    "web": {
+      "output": "server",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#1D3853",
+          "image": "./assets/images/logoapp.png",
+          "imageWidth": 150
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "79f9bc0b-7e71-4213-ab6d-9b11d2f0ee9d"
+      }
+    }
+  }
+}
