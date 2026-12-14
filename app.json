@@ -2,7 +2,7 @@
   "expo": {
     "name": "Travel App",
     "slug": "mobile-app-travel",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/logoapp.png",
     "scheme": "mobileapptravel",
@@ -11,6 +11,7 @@
       "icon": "./assets/expo.icon"
     },
     "android": {
+      "versionCode": 2,
       "adaptiveIcon": {
         "backgroundColor": "#1D3853",
         "foregroundImage": "./assets/images/logoapp.png",

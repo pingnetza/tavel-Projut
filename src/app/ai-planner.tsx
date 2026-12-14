@@ -1,23 +1,23 @@
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    Image,
-    Keyboard,
-    KeyboardAvoidingView,
-    Linking,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { supabase } from "../../lib/supabase";
 
-// ตัวเลือกช่วงเวลาทริป
+// ตัวเลือกช่วงเวลาทริปสำเร็จรูป
 const TRIP_DURATIONS = [
   "ครึ่งวันเช้า (08:00 - 12:00)",
   "ครึ่งวันบ่าย (13:00 - 18:00)",
@@ -84,6 +84,7 @@ export default function AIPlannerScreen() {
   // เงื่อนไขทริปที่ผู้ใช้เลือก
   const [province, setProvince] = useState("");
   const [selectedDuration, setSelectedDuration] = useState(TRIP_DURATIONS[2]);
+  const [customDuration, setCustomDuration] = useState("");
   const [selectedDay, setSelectedDay] = useState("Sat");
   const [selectedCategories, setSelectedCategories] = useState<string[]>([
     "วัด",
@@ -179,6 +180,9 @@ export default function AIPlannerScreen() {
       return;
     }
 
+    // ระยะเวลาทริปที่ใช้จริง (ถ้าพิมพ์เองให้ใช้ค่าที่พิมพ์ ถ้าไม่ได้พิมพ์ให้ใช้ปุ่มที่เลือก)
+    const finalDuration = customDuration.trim() || selectedDuration;
+
     // กรองสถานที่เบื้องต้นตามจังหวัดถ้าผู้ใช้ระบุ
     const trimmedProvince = province.trim().toLowerCase();
     let candidatePlaces = places;
@@ -220,15 +224,16 @@ export default function AIPlannerScreen() {
 
 [เงื่อนไขของผู้เดินทาง]
 - พื้นที่/จังหวัดที่ต้องการ: ${province.trim() || "ไม่จำกัดพื้นที่ (เลือกโซนที่เหมาะสมที่สุด)"}
-- ระยะเวลาทริป: ${selectedDuration}
+- ระยะเวลาทริป: ${finalDuration}
 - วันที่เริ่มเดินทาง: วัน${dayLabel} (${selectedDay})
 - หมวดหมู่ที่สนใจ: ${selectedCategories.length > 0 ? selectedCategories.join(", ") : "ทุกหมวดหมู่"}
 - ความต้องการเพิ่มเติม: ${extraNote.trim() || "ไม่มี"}
 
 [เกณฑ์การจัดลำดับ]
-1. ตรวจสอบเวลาเปิด-ปิด (open_hours) ให้สอดคล้องกับวันเดินทาง (${selectedDay}) และช่วงเวลาที่จัด (เช่น หลีกเลี่ยงสถานที่ที่ปิดในวันนั้น)
-2. เรียงลำดับสถานที่ตามความใกล้เคียงของพิกัด (lat, lng) เพื่อไม่ให้เดินทางย้อนไปย้อนมา
-3. เลือกสถานที่ที่ตรงกับคำอธิบาย (description) และความต้องการเพิ่มเติมของผู้ใช้
+1. จัดตารางให้ครบตามระยะเวลาทริป (${finalDuration}) โดยแบ่งเป็น วันที่ 1, วันที่ 2, ... ตามจำนวนวันที่ระบุ
+2. ตรวจสอบเวลาเปิด-ปิด (open_hours) ให้สอดคล้องกับวันเดินทาง (${selectedDay}) และช่วงเวลาที่จัด (เช่น หลีกเลี่ยงสถานที่ที่ปิดในวันนั้น)
+3. เรียงลำดับสถานที่ตามความใกล้เคียงของพิกัด (lat, lng) เพื่อไม่ให้เดินทางย้อนไปย้อนมา
+4. เลือกสถานที่ที่ตรงกับคำอธิบาย (description) และความต้องการเพิ่มเติมของผู้ใช้
 
 [ฐานข้อมูลสถานที่จริงจากระบบ]
 ${JSON.stringify(knowledgeBase)}
@@ -254,12 +259,8 @@ ${JSON.stringify(knowledgeBase)}
       setGenerating(true);
       setPlanResult(null);
 
-      // ลำดับโมเดลที่จะลองเรียกใช้งาน (หากตัวแรกคิวเต็มจะสลับไปโมเดลถัดไปให้อัตโนมัติ)
-      const modelsToTry = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-lite",
-      ];
+      // ลำดับโมเดลที่จะลองเรียกใช้งาน
+      const modelsToTry = ["gemini-3.5-flash", "gemini-3.5-flash-lite"];
 
       let data: any = null;
       let lastErrorMessage = "ไม่สามารถเชื่อมต่อ Gemini AI ได้";
@@ -284,11 +285,10 @@ ${JSON.stringify(knowledgeBase)}
 
         if (response.ok) {
           data = result;
-          break; // สำเร็จแล้ว ออกจากลูปทันที
+          break;
         } else {
           lastErrorMessage =
             result?.error?.message || "ไม่สามารถเชื่อมต่อ Gemini AI ได้";
-          // หน่วงเวลา 1.2 วินาทีก่อนลองโมเดลถัดไป
           await new Promise((resolve) => setTimeout(resolve, 1200));
         }
       }
@@ -302,7 +302,6 @@ ${JSON.stringify(knowledgeBase)}
         throw new Error("AI ไม่สามารถสร้างแผนการเดินทางได้ กรุณาลองใหม่");
       }
 
-      // ล้าง Markdown code block เผื่อกรณีมีติดมา แล้วแปลงเป็น JSON
       const cleanJsonText = rawText
         .replace(/^```json\s*/i, "")
         .replace(/```\s*$/i, "")
@@ -311,7 +310,6 @@ ${JSON.stringify(knowledgeBase)}
       const parsed: AIPlanResult = JSON.parse(cleanJsonText);
       setPlanResult(parsed);
     } catch (error: any) {
-      // ใช้ console.log แทน console.error เพื่อไม่ให้เด้งหน้าจอดำ Console Error
       console.log("AI Planner Info:", error.message);
       const isHighDemand = (error.message || "")
         .toLowerCase()
@@ -412,11 +410,12 @@ ${JSON.stringify(knowledgeBase)}
                 })}
               </ScrollView>
 
-              {/* 3. ระยะเวลาทริป */}
+              {/* 3. ระยะเวลาทริป (เลือกจากปุ่ม หรือพิมพ์เองว่ากี่วันกี่คืน) */}
               <Text style={styles.label}>3. ระยะเวลาทริป</Text>
               <View style={styles.durationGrid}>
                 {TRIP_DURATIONS.map((dur) => {
-                  const active = selectedDuration === dur;
+                  const active =
+                    customDuration.trim() === "" && selectedDuration === dur;
                   return (
                     <TouchableOpacity
                       key={dur}
@@ -424,7 +423,10 @@ ${JSON.stringify(knowledgeBase)}
                         styles.durationBtn,
                         active && styles.durationBtnActive,
                       ]}
-                      onPress={() => setSelectedDuration(dur)}
+                      onPress={() => {
+                        setSelectedDuration(dur);
+                        setCustomDuration("");
+                      }}
                     >
                       <Text
                         style={[
@@ -437,6 +439,30 @@ ${JSON.stringify(knowledgeBase)}
                     </TouchableOpacity>
                   );
                 })}
+              </View>
+
+              {/* ช่องพิมพ์ระบุจำนวนวัน/คืนเอง */}
+              <View style={styles.customDurationRow}>
+                <TextInput
+                  style={[
+                    styles.input,
+                    styles.customDurationInput,
+                    customDuration.trim() !== "" &&
+                      styles.customDurationInputActive,
+                  ]}
+                  placeholder="หรือพิมพ์ระบุเอง เช่น 3 วัน 2 คืน, 4 วัน 3 คืน..."
+                  placeholderTextColor="#9CA3AF"
+                  value={customDuration}
+                  onChangeText={setCustomDuration}
+                />
+                {customDuration.length > 0 && (
+                  <TouchableOpacity
+                    style={styles.clearCustomDurationBtn}
+                    onPress={() => setCustomDuration("")}
+                  >
+                    <Text style={styles.clearCustomDurationText}>✕</Text>
+                  </TouchableOpacity>
+                )}
               </View>
 
               {/* 4. หมวดหมู่ที่ชอบ */}
@@ -508,7 +534,6 @@ ${JSON.stringify(knowledgeBase)}
                 </View>
 
                 {planResult.schedule.map((step, index) => {
-                  // จับคู่ location_id กับข้อมูลสถานที่จริงใน Supabase เพื่อดึงรูปภาพและพิกัด
                   const matchedPlace = places.find(
                     (p) => p.id === Number(step.location_id),
                   );
@@ -727,6 +752,34 @@ const styles = StyleSheet.create({
   },
   durationTextActive: {
     color: "#2563EB",
+    fontWeight: "bold",
+  },
+  customDurationRow: {
+    position: "relative",
+    marginTop: 8,
+    justifyContent: "center",
+  },
+  customDurationInput: {
+    paddingRight: 38,
+    fontSize: 14,
+  },
+  customDurationInputActive: {
+    backgroundColor: "#EFF6FF",
+    borderColor: "#2563EB",
+  },
+  clearCustomDurationBtn: {
+    position: "absolute",
+    right: 10,
+    backgroundColor: "#E5E7EB",
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  clearCustomDurationText: {
+    color: "#4B5563",
+    fontSize: 11,
     fontWeight: "bold",
   },
   noteInput: {

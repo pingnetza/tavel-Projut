@@ -36,8 +36,8 @@ type Place = {
   name: string | null;
   location: string | null;
   category: string | null;
-  date_time: string | null; // คอลัมน์เวลาเปิด-ปิดจาก Supabase
-  explain: string | null; // คอลัมน์คำอธิบายสถานที่จาก Supabase
+  date_time: string | null;
+  explain: string | null;
   image: string | null;
   average_rating: number | null;
   latitude: number | null;
@@ -61,7 +61,37 @@ type ReviewStat = {
   count: number;
 };
 
-// แปลงข้อความเวลาเปิด-ปิดจากฐานข้อมูล (เช่น "Mon-Fri: 8AM - 6PM, Sat-Sun: Closed") เป็นภาษาไทย
+// เรียงลำดับชื่อสถานที่: ภาษาไทย (ก-ฮ) ขึ้นก่อน ตามด้วยภาษาอังกฤษ (a-z)
+const getNameLanguageGroup = (name: string): number => {
+  const trimmed = name.trim();
+  if (!trimmed) return 3;
+
+  const firstLetterMatch = trimmed.match(/[\u0E01-\u0E2Ea-zA-Z]/);
+  const firstChar = firstLetterMatch ? firstLetterMatch[0] : trimmed[0];
+
+  if (/[\u0E00-\u0E7F]/.test(firstChar)) return 0; // ภาษาไทย
+  if (/[a-zA-Z]/.test(firstChar)) return 1; // ภาษาอังกฤษ
+  return 2; // ตัวเลขหรือสัญลักษณ์อื่นๆ
+};
+
+const comparePlaceNameThaiFirst = (a: Place, b: Place): number => {
+  const nameA = (a.name ?? "").trim();
+  const nameB = (b.name ?? "").trim();
+
+  const groupA = getNameLanguageGroup(nameA);
+  const groupB = getNameLanguageGroup(nameB);
+
+  if (groupA !== groupB) {
+    return groupA - groupB;
+  }
+
+  if (groupA === 0) {
+    return nameA.localeCompare(nameB, "th", { sensitivity: "base" });
+  }
+
+  return nameA.localeCompare(nameB, "en", { sensitivity: "base" });
+};
+
 const DAY_MAP_THAI: Record<string, string> = {
   Mon: "จันทร์",
   Tue: "อังคาร",
@@ -94,7 +124,6 @@ const formatDateTimeThai = (rawDateTime: string | null): string => {
     return "ไม่ระบุเวลาเปิด-ปิด";
   }
 
-  // กรณีไม่ได้เก็บในรูปแบบ "Day: Time" ให้แสดงข้อความเดิม
   if (!rawDateTime.includes(":")) {
     return rawDateTime.trim();
   }
@@ -108,7 +137,6 @@ const formatDateTimeThai = (rawDateTime: string | null): string => {
       const dayPart = part.slice(0, colonIndex).trim();
       const timePart = part.slice(colonIndex + 1).trim();
 
-      // แปลงชื่อวัน (เช่น "Mon-Fri" -> "วันจันทร์-ศุกร์" หรือ "Mon" -> "วันจันทร์")
       let thaiDay = dayPart;
       if (dayPart.includes("-")) {
         const [startDay, endDay] = dayPart.split("-").map((d) => d.trim());
@@ -121,7 +149,6 @@ const formatDateTimeThai = (rawDateTime: string | null): string => {
         thaiDay = `วัน${DAY_MAP_THAI[dayPart]}`;
       }
 
-      // แปลงเวลา (เช่น "8AM - 6PM" -> "08:00 น. - 18:00 น." หรือ "Closed" -> "ปิดทำการ")
       let thaiTime = timePart;
       if (timePart.toLowerCase() === "closed") {
         thaiTime = "ปิดทำการ";
@@ -138,22 +165,32 @@ const formatDateTimeThai = (rawDateTime: string | null): string => {
 export default function PlacesScreen() {
   const router = useRouter();
 
-  // รับค่า targetId และ from ที่ส่งมาจากหน้า ai-planner หรือหน้ารีวิว และสร้าง ref สำหรับ FlatList
   const { targetId, from } = useLocalSearchParams<{
     targetId?: string;
     from?: string;
   }>();
   const flatListRef = useRef<FlatList<Place>>(null);
-  const [highlightedId, setHighlightedId] = useState<number | null>(null);
+
+  // เก็บประวัติ targetId ที่จัดการไปแล้ว เพื่อไม่ให้บล็อกหรือดึงหน้าจอกลับเวลาผู้ใช้กดอย่างอื่น
+  const handledTargetRef = useRef<string | null>(null);
+
+  // ID ของสถานที่ที่ถูกเลือกเจาะจงจากหน้ารีวิวหรือ AI (แสดงบนสุดทันที ไม่ต้องเลื่อนหา)
+  const [focusedPlaceId, setFocusedPlaceId] = useState<number | null>(null);
 
   const [places, setPlaces] = useState<Place[]>([]);
-  const [searchQuery, setSearchQuery] = useState<string>(""); // คำค้นหา
-  const [showSuggestions, setShowSuggestions] = useState<boolean>(false); // เปิด/ปิดกล่องแนะนำสถานที่ใกล้เคียง
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [showSuggestions, setShowSuggestions] = useState<boolean>(false);
   const [selectedCategory, setSelectedCategory] = useState<string>("ทั้งหมด");
+
+  // ตัวเรียงลำดับคะแนนรีวิว 1-5 ดาว
+  const [selectedRatingSort, setSelectedRatingSort] = useState<number | null>(
+    null,
+  );
+  const [showRatingSort, setShowRatingSort] = useState<boolean>(false);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // เก็บสถานะการกด "อ่านเพิ่มเติม" ของคำอธิบายแต่ละสถานที่
   const [expandedExplains, setExpandedExplains] = useState<
     Record<number, boolean>
   >({});
@@ -177,7 +214,6 @@ export default function PlacesScreen() {
     {},
   );
 
-  // สลับเปิด/ปิดข้อความคำอธิบายแบบเต็ม
   const toggleExplain = (placeId: number) => {
     setExpandedExplains((prev) => ({
       ...prev,
@@ -185,13 +221,42 @@ export default function PlacesScreen() {
     }));
   };
 
-  // กรองชื่อผู้รีวิว: ห้ามขึ้นต้นด้วยตัวเลข ตัวอักษรพิเศษ หรือช่องว่าง
   const handleReviewerNameChange = (text: string) => {
     const filtered = text.replace(/^[^a-zA-Z\u0E00-\u0E7F]+/, "");
     setReviewerName(filtered);
   };
 
-  // รายการสถานที่แนะนำใกล้เคียงทั้งหมดที่ตรงกับคำค้นหา (เลื่อนขึ้น-ลงได้)
+  // เมื่อมี targetId ส่งมาจากหน้ารีวิว/AI ให้ทำงานครั้งเดียว (ไม่ฟิกหน้าจอค้าง)
+  useEffect(() => {
+    if (!targetId) {
+      handledTargetRef.current = null;
+      return;
+    }
+
+    if (loading || places.length === 0) return;
+
+    // ถ้าเคยจัดการ targetId รอบนี้ไปแล้ว ให้ข้ามเลย ผู้ใช้จะได้กดปุ่มอื่นได้อิสระ
+    if (handledTargetRef.current === targetId) return;
+
+    const numericId = Number(targetId);
+    const exists = places.some((p) => p.id === numericId);
+
+    if (exists) {
+      handledTargetRef.current = targetId;
+      setSearchQuery("");
+      setSelectedCategory("ทั้งหมด");
+      setSelectedRatingSort(null);
+      setShowSuggestions(false);
+      setFocusedPlaceId(numericId);
+
+      // เลื่อนไปบนสุดทันทีเพื่อให้เห็นข้อมูลสถานที่นั้นโดยไม่ต้องไถจอ
+      requestAnimationFrame(() => {
+        flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+      });
+    }
+  }, [targetId, loading, places]);
+
+  // รายการสถานที่แนะนำใกล้เคียง
   const searchSuggestions = useMemo(() => {
     const keyword = searchQuery.trim().toLowerCase();
     if (!keyword) return [];
@@ -205,15 +270,24 @@ export default function PlacesScreen() {
     return matched.sort((a, b) => {
       const aStarts = (a.name ?? "").toLowerCase().startsWith(keyword) ? 0 : 1;
       const bStarts = (b.name ?? "").toLowerCase().startsWith(keyword) ? 0 : 1;
-      return aStarts - bStarts;
+      if (aStarts !== bStarts) return aStarts - bStarts;
+      return comparePlaceNameThaiFirst(a, b);
     });
   }, [places, searchQuery]);
 
-  // กรองสถานที่ตามคำค้นหา และหมวดหมู่ที่เลือก
+  // กรองและเรียงลำดับสถานที่
   const filteredPlaces = useMemo(() => {
+    // กรณีกดมาจากชื่อสถานที่ในหน้ารีวิว: แสดงข้อมูลสถานที่นั้นขึ้นมาทันทีเป็นใบแรกสุด (ไม่ต้องเลื่อนจอยาวๆ)
+    if (focusedPlaceId !== null) {
+      const targetPlace = places.find((p) => p.id === focusedPlaceId);
+      if (targetPlace) {
+        return [targetPlace];
+      }
+    }
+
     const keyword = searchQuery.trim().toLowerCase();
 
-    return places.filter((place) => {
+    const filtered = places.filter((place) => {
       const matchesCategory =
         selectedCategory === "ทั้งหมด" ||
         place.category?.trim() === selectedCategory;
@@ -226,54 +300,54 @@ export default function PlacesScreen() {
 
       return placeName.includes(keyword) || placeLocation.includes(keyword);
     });
-  }, [places, selectedCategory, searchQuery]);
 
-  // ฟังก์ชันเมื่อกดเลือกสถานที่จากรายการแนะนำใกล้เคียง
-  const handleSelectSuggestion = (place: Place) => {
-    setSearchQuery(place.name ?? "");
-    setSelectedCategory("ทั้งหมด");
-    setShowSuggestions(false);
-    setHighlightedId(place.id);
-    Keyboard.dismiss();
-  };
+    // เรียงตามดาว 1-5 ดาว
+    if (selectedRatingSort !== null) {
+      const getAvg = (place: Place) => {
+        const stat = reviewStats[place.id];
+        return stat?.count > 0 ? stat.average : (place.average_rating ?? 0);
+      };
 
-  // เมื่อโหลดข้อมูลเสร็จและมี targetId ส่งมา ให้เลื่อน FlatList ไปยังตำแหน่งสถานที่นั้น
-  useEffect(() => {
-    if (!loading && targetId && places.length > 0) {
-      const numericId = Number(targetId);
+      return [...filtered].sort((a, b) => {
+        const avgA = getAvg(a);
+        const avgB = getAvg(b);
 
-      if (searchQuery !== "") {
-        setSearchQuery("");
-        return;
-      }
-      if (selectedCategory !== "ทั้งหมด") {
-        setSelectedCategory("ทั้งหมด");
-        return;
-      }
+        const hasRatingA = avgA > 0;
+        const hasRatingB = avgB > 0;
+        if (hasRatingA && !hasRatingB) return -1;
+        if (!hasRatingA && hasRatingB) return 1;
+        if (!hasRatingA && !hasRatingB) return comparePlaceNameThaiFirst(a, b);
 
-      const targetIndex = filteredPlaces.findIndex((p) => p.id === numericId);
-      if (targetIndex !== -1) {
-        setHighlightedId(numericId);
+        const isTargetA = Math.round(avgA) === selectedRatingSort ? 0 : 1;
+        const isTargetB = Math.round(avgB) === selectedRatingSort ? 0 : 1;
+        if (isTargetA !== isTargetB) return isTargetA - isTargetB;
 
-        const timer = setTimeout(() => {
-          flatListRef.current?.scrollToIndex({
-            index: targetIndex,
-            animated: true,
-            viewPosition: 0.1,
-          });
-        }, 350);
+        if (avgB !== avgA) return avgB - avgA;
 
-        return () => clearTimeout(timer);
-      }
+        return comparePlaceNameThaiFirst(a, b);
+      });
     }
+
+    // ค่าเริ่มต้น: เรียงตามชื่อสถานที่ ภาษาไทย ก-ฮ ขึ้นก่อน ตามด้วยภาษาอังกฤษ a-z
+    return [...filtered].sort(comparePlaceNameThaiFirst);
   }, [
-    loading,
-    targetId,
     places,
+    focusedPlaceId,
     selectedCategory,
     searchQuery,
-    filteredPlaces,
+    selectedRatingSort,
+    reviewStats,
   ]);
+
+  // เมื่อกดเลือกสถานที่จากรายการแนะนำใกล้เคียง
+  const handleSelectSuggestion = (place: Place) => {
+    setFocusedPlaceId(null);
+    setSearchQuery(place.name ?? "");
+    setSelectedCategory("ทั้งหมด");
+    setSelectedRatingSort(null);
+    setShowSuggestions(false);
+    Keyboard.dismiss();
+  };
 
   // ดึงคะแนนเฉลี่ยของทุกสถานที่
   const fetchReviewStats = async () => {
@@ -320,8 +394,7 @@ export default function PlacesScreen() {
       const { data, error } = await supabase
         .from("locations")
         .select("*")
-        .eq("status", "approved")
-        .order("created_at", { ascending: false });
+        .eq("status", "approved");
 
       if (error) throw error;
 
@@ -440,12 +513,10 @@ export default function PlacesScreen() {
     }
   };
 
-  // โหลดข้อมูลเมื่อเปิดหน้า
   useEffect(() => {
     fetchPlaces();
   }, []);
 
-  // กำลังโหลด
   if (loading) {
     return (
       <View style={styles.center}>
@@ -455,7 +526,6 @@ export default function PlacesScreen() {
     );
   }
 
-  // เกิดข้อผิดพลาด
   if (error) {
     return (
       <View style={styles.center}>
@@ -506,41 +576,127 @@ export default function PlacesScreen() {
         </TouchableOpacity>
       )}
 
-      {/* กล่องค้นหา + รายการแนะนำสถานที่ใกล้เคียง (เลื่อนขึ้น-ลงได้) */}
-      <View style={styles.searchSection}>
-        <View style={styles.searchContainer}>
-          <Text style={styles.searchIcon}>🔍</Text>
-          <TextInput
-            style={styles.searchInput}
-            placeholder="พิมพ์ชื่อสถานที่ หรือ จังหวัด..."
-            placeholderTextColor="#9CA3AF"
-            value={searchQuery}
-            onFocus={() => {
-              if (searchQuery.trim().length > 0) {
-                setShowSuggestions(true);
-              }
-            }}
-            onChangeText={(text) => {
-              setSearchQuery(text);
-              setShowSuggestions(text.trim().length > 0);
-              setHighlightedId(null);
-            }}
-            returnKeyType="search"
-            onSubmitEditing={() => setShowSuggestions(false)}
-          />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity
-              style={styles.clearButton}
-              onPress={() => {
-                setSearchQuery("");
-                setShowSuggestions(false);
-                setHighlightedId(null);
-              }}
-            >
-              <Text style={styles.clearButtonText}>✕</Text>
-            </TouchableOpacity>
-          )}
+      {/* แถบแจ้งเตือนเมื่อเปิดดูเฉพาะสถานที่ที่กดมาจากหน้ารีวิว + ปุ่มดูสถานที่ทั้งหมด */}
+      {focusedPlaceId !== null && (
+        <View style={styles.focusedBanner}>
+          <Text style={styles.focusedBannerText}>
+            กำลังแสดงข้อมูลสถานที่ที่เลือก
+          </Text>
+          <TouchableOpacity
+            style={styles.showAllButton}
+            onPress={() => setFocusedPlaceId(null)}
+          >
+            <Text style={styles.showAllButtonText}>
+              แสดงทั้งหมด ({places.length})
+            </Text>
+          </TouchableOpacity>
         </View>
+      )}
+
+      {/* กล่องค้นหา + ปุ่มซอร์ตรีวิว 1-5 ดาว + รายการแนะนำสถานที่ใกล้เคียง */}
+      <View style={styles.searchSection}>
+        <View style={styles.searchRow}>
+          <View style={styles.searchContainer}>
+            <Text style={styles.searchIcon}>🔍</Text>
+            <TextInput
+              style={styles.searchInput}
+              placeholder="พิมพ์ชื่อสถานที่ หรือ จังหวัด..."
+              placeholderTextColor="#9CA3AF"
+              value={searchQuery}
+              onFocus={() => {
+                if (searchQuery.trim().length > 0) {
+                  setShowSuggestions(true);
+                }
+              }}
+              onChangeText={(text) => {
+                setFocusedPlaceId(null); // ปลดล็อกเมื่อพิมพ์ค้นหา
+                setSearchQuery(text);
+                setShowSuggestions(text.trim().length > 0);
+              }}
+              returnKeyType="search"
+              onSubmitEditing={() => setShowSuggestions(false)}
+            />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity
+                style={styles.clearButton}
+                onPress={() => {
+                  setFocusedPlaceId(null);
+                  setSearchQuery("");
+                  setShowSuggestions(false);
+                }}
+              >
+                <Text style={styles.clearButtonText}>✕</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* ปุ่มรีวิวสำหรับเปิด/ปิดตัวเรียงลำดับ 1-5 ดาว */}
+          <TouchableOpacity
+            style={[
+              styles.ratingFilterButton,
+              (showRatingSort || selectedRatingSort !== null) &&
+                styles.ratingFilterButtonActive,
+            ]}
+            onPress={() => {
+              setShowRatingSort((prev) => !prev);
+              setShowSuggestions(false);
+              Keyboard.dismiss();
+            }}
+          >
+            <Text
+              style={[
+                styles.ratingFilterButtonText,
+                (showRatingSort || selectedRatingSort !== null) &&
+                  styles.ratingFilterButtonTextActive,
+              ]}
+            >
+              {selectedRatingSort !== null
+                ? `⭐ ${selectedRatingSort} ดาว`
+                : "⭐ รีวิว"}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* แถบตัวเลือกเรียงลำดับจำนวนดาว 1-5 ดาว */}
+        {showRatingSort && (
+          <View style={styles.ratingOptionsBox}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.ratingOptionsContainer}
+            >
+              {[5, 4, 3, 2, 1].map((starCount) => {
+                const isSelected = selectedRatingSort === starCount;
+                return (
+                  <TouchableOpacity
+                    key={starCount}
+                    style={[
+                      styles.ratingOptionChip,
+                      isSelected && styles.ratingOptionChipActive,
+                    ]}
+                    onPress={() => {
+                      setFocusedPlaceId(null); // ปลดล็อกเมื่อกดปุ่มดาว
+                      setSelectedRatingSort(isSelected ? null : starCount);
+                      flatListRef.current?.scrollToOffset({
+                        offset: 0,
+                        animated: true,
+                      });
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.ratingOptionText,
+                        isSelected && styles.ratingOptionTextActive,
+                      ]}
+                    >
+                      {starCount} ★
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
 
         {/* กล่องรายการสถานที่ใกล้เคียงที่เลื่อนหาข้อมูลได้ */}
         {showSuggestions && searchQuery.trim().length > 0 && (
@@ -607,7 +763,8 @@ export default function PlacesScreen() {
           contentContainerStyle={styles.categoryContainer}
         >
           {CATEGORIES.map((category) => {
-            const isSelected = selectedCategory === category;
+            const isSelected =
+              focusedPlaceId === null && selectedCategory === category;
             return (
               <TouchableOpacity
                 key={category}
@@ -616,9 +773,9 @@ export default function PlacesScreen() {
                   isSelected && styles.categoryTabActive,
                 ]}
                 onPress={() => {
+                  setFocusedPlaceId(null); // ปลดล็อกทันทีเมื่อกดเลือกหมวดหมู่
                   setSelectedCategory(category);
                   setShowSuggestions(false);
-                  setHighlightedId(null);
                 }}
               >
                 <Text
@@ -643,19 +800,6 @@ export default function PlacesScreen() {
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => setShowSuggestions(false)}
         contentContainerStyle={{ paddingBottom: 20 }}
-        onScrollToIndexFailed={(info) => {
-          flatListRef.current?.scrollToOffset({
-            offset: info.averageItemLength * info.index,
-            animated: true,
-          });
-          setTimeout(() => {
-            flatListRef.current?.scrollToIndex({
-              index: info.index,
-              animated: true,
-              viewPosition: 0.1,
-            });
-          }, 250);
-        }}
         ListEmptyComponent={
           <Text style={styles.empty}>
             {searchQuery.trim()
@@ -667,7 +811,7 @@ export default function PlacesScreen() {
         }
         renderItem={({ item }) => {
           const stat = reviewStats[item.id];
-          const isHighlighted = item.id === highlightedId;
+          const isFocused = item.id === focusedPlaceId;
           const isExpanded = !!expandedExplains[item.id];
           const explainText = item.explain?.trim() || "";
           const isLongExplain = explainText.length > 140;
@@ -676,9 +820,7 @@ export default function PlacesScreen() {
             stat?.count > 0 ? stat.average : (item.average_rating ?? 0);
 
           return (
-            <View
-              style={[styles.card, isHighlighted && styles.cardHighlighted]}
-            >
+            <View style={[styles.card, isFocused && styles.cardHighlighted]}>
               {/* รูปภาพ */}
               {item.image ? (
                 <Image source={{ uri: item.image }} style={styles.image} />
@@ -773,7 +915,6 @@ export default function PlacesScreen() {
 
               <Text style={styles.selectedPlace}>{selectedPlace?.name}</Text>
 
-              {/* ชื่อผู้รีวิว */}
               <Text style={styles.label}>ชื่อผู้รีวิว</Text>
 
               <TextInput
@@ -784,7 +925,6 @@ export default function PlacesScreen() {
                 maxLength={50}
               />
 
-              {/* คะแนน */}
               <Text style={styles.label}>ให้คะแนนสถานที่</Text>
 
               <View style={styles.starContainer}>
@@ -801,7 +941,6 @@ export default function PlacesScreen() {
                 คุณให้คะแนน {rating} จาก 5 ดาว
               </Text>
 
-              {/* ความคิดเห็น */}
               <Text style={styles.label}>ความคิดเห็น</Text>
 
               <TextInput
@@ -814,7 +953,6 @@ export default function PlacesScreen() {
                 maxLength={1000}
               />
 
-              {/* ปุ่มส่ง */}
               <TouchableOpacity
                 style={[styles.submitButton, submitting && { opacity: 0.6 }]}
                 onPress={submitReview}
@@ -832,7 +970,6 @@ export default function PlacesScreen() {
                 <Text style={styles.closeText}>ปิดหน้าต่าง</Text>
               </TouchableOpacity>
 
-              {/* รีวิวที่มีอยู่ */}
               <View style={styles.reviewList}>
                 <Text style={styles.label}>รีวิวจากผู้ใช้งาน</Text>
 
@@ -930,14 +1067,54 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
   },
 
-  // ส่วนค้นหา + รายการแนะนำลอยด้านบน
+  // แถบแสดงสถานะเมื่อเปิดดูเฉพาะสถานที่ที่เลือก พร้อมปุ่มแสดงทั้งหมด
+  focusedBanner: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: "#DBEAFE",
+    borderWidth: 1,
+    borderColor: "#93C5FD",
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    marginBottom: 12,
+  },
+
+  focusedBannerText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#1E40AF",
+    flex: 1,
+  },
+
+  showAllButton: {
+    backgroundColor: "#2563EB",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+
+  showAllButtonText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "bold",
+  },
+
   searchSection: {
     position: "relative",
     zIndex: 50,
     marginBottom: 12,
   },
 
+  searchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+
   searchContainer: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#FFFFFF",
@@ -976,7 +1153,72 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
   },
 
-  // กล่องรายการแนะนำสถานที่ใกล้เคียง (เลื่อนได้)
+  ratingFilterButton: {
+    height: 46,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#D1D5DB",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
+  ratingFilterButtonActive: {
+    backgroundColor: "#FEF3C7",
+    borderColor: "#F59E0B",
+  },
+
+  ratingFilterButtonText: {
+    fontSize: 14,
+    fontWeight: "bold",
+    color: "#4B5563",
+  },
+
+  ratingFilterButtonTextActive: {
+    color: "#B45309",
+  },
+
+  ratingOptionsBox: {
+    marginTop: 8,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+
+  ratingOptionsContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+
+  ratingOptionChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: "#F9FAFB",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+  },
+
+  ratingOptionChipActive: {
+    backgroundColor: "#F59E0B",
+    borderColor: "#F59E0B",
+  },
+
+  ratingOptionText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#4B5563",
+  },
+
+  ratingOptionTextActive: {
+    color: "#FFFFFF",
+  },
+
   suggestionsBox: {
     position: "absolute",
     top: 50,
@@ -1150,7 +1392,6 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
 
-  // กล่องแสดงหัวข้อ คำอธิบาย
   explainBox: {
     backgroundColor: "#F8FAFC",
     borderWidth: 1,
